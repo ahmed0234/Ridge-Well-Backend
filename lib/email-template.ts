@@ -4,6 +4,7 @@ export type ContactFormData = {
   email: string;
   zip: string;
   service: string;
+  comments?: string;
 };
 
 const C = {
@@ -145,6 +146,7 @@ export function buildEmailHtml(data: ContactFormData): string {
                 ${detailRow("Phone", data.phone)}
                 ${detailRow("Email", data.email)}
                 ${detailRow("ZIP code", data.zip)}
+                ${data.comments ? detailRow("Comments", data.comments) : ""}
               </table>
             </td>
           </tr>
