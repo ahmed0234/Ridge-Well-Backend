@@ -22,21 +22,45 @@ const BUSINESS_EMAIL_1 = process.env.BUSINESS_EMAIL ?? "";
 const BUSINESS_EMAIL_2 = process.env.BUSINESS_EMAIL_2 ?? "";
 
 /* ── CORS headers ────────────────────────────────────────── */
-const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN ?? "*";
+// Define your allowed frontend domains here
+const allowedOrigins = [
+  "https://xeriscaping.ridgewellcolorado.com",
+  "https://hardscaping.ridgewellcolorado.com",
+  "http://localhost:3000",
+  "https://your-fourth-domain.com",
+];
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
+function getCorsHeaders(origin: string | null) {
+  let allowOrigin = "";
+  if (allowedOrigins.includes("*")) {
+    allowOrigin = "*";
+  } else if (origin && allowedOrigins.includes(origin)) {
+    allowOrigin = origin;
+  } else {
+    allowOrigin = allowedOrigins[0] || "";
+  }
+
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  };
+}
 
 /* ── Preflight handler ───────────────────────────────────── */
-export function OPTIONS() {
-  return new NextResponse(null, { status: 204, headers: corsHeaders });
+export function OPTIONS(req: NextRequest) {
+  const origin = req.headers.get("origin");
+  return new NextResponse(null, {
+    status: 204,
+    headers: getCorsHeaders(origin),
+  });
 }
 
 /** Extract a trimmed string from the body, or undefined if absent/invalid. */
-function extractString(body: Record<string, unknown>, key: string): string | undefined {
+function extractString(
+  body: Record<string, unknown>,
+  key: string,
+): string | undefined {
   const val = body[key];
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -47,31 +71,37 @@ function extractString(body: Record<string, unknown>, key: string): string | und
 
 /* ── POST handler ────────────────────────────────────────── */
 export async function POST(req: NextRequest) {
+  const origin = req.headers.get("origin");
+  const corsHeaders = getCorsHeaders(origin);
+
   let rawBody: Record<string, unknown>;
   try {
     rawBody = await req.json();
   } catch {
     return NextResponse.json(
       { ok: false, message: "Invalid request body. Expected JSON." },
-      { status: 400, headers: corsHeaders }
+      { status: 400, headers: corsHeaders },
     );
   }
 
   /* Flexibly extract all available fields — no strict validation */
   const data: ContactFormData = {
-    name:     extractString(rawBody, "name")     ?? "",
-    phone:    extractString(rawBody, "phone")    ?? "",
-    email:    extractString(rawBody, "email")    ?? "",
-    zip:      extractString(rawBody, "zip")      ?? "",
-    service:  extractString(rawBody, "service")  ?? "",
+    name: extractString(rawBody, "name") ?? "",
+    phone: extractString(rawBody, "phone") ?? "",
+    email: extractString(rawBody, "email") ?? "",
+    zip: extractString(rawBody, "zip") ?? "",
+    service: extractString(rawBody, "service") ?? "",
     comments: extractString(rawBody, "comments"),
   };
 
   if (!process.env.RESEND_API_KEY) {
     console.error("[contact] RESEND_API_KEY is not set");
     return NextResponse.json(
-      { ok: false, message: "Server configuration error. Please try again later." },
-      { status: 500, headers: corsHeaders }
+      {
+        ok: false,
+        message: "Server configuration error. Please try again later.",
+      },
+      { status: 500, headers: corsHeaders },
     );
   }
 
@@ -79,17 +109,25 @@ export async function POST(req: NextRequest) {
   const recipients = [BUSINESS_EMAIL_1, BUSINESS_EMAIL_2].filter(Boolean);
 
   if (recipients.length === 0) {
-    console.error("[contact] No business email addresses are configured (BUSINESS_EMAIL / BUSINESS_EMAIL_2)");
+    console.error(
+      "[contact] No business email addresses are configured (BUSINESS_EMAIL / BUSINESS_EMAIL_2)",
+    );
     return NextResponse.json(
-      { ok: false, message: "Server configuration error. Please try again later." },
-      { status: 500, headers: corsHeaders }
+      {
+        ok: false,
+        message: "Server configuration error. Please try again later.",
+      },
+      { status: 500, headers: corsHeaders },
     );
   }
 
   try {
     const resend = getResend();
     const emailPayload = {
-      from: formatFromAddress(data.name || "Website Visitor", "support@ikhtiyaar.com"),
+      from: formatFromAddress(
+        data.name || "Website Visitor",
+        "support@ikhtiyaar.com",
+      ),
       replyTo: data.email || undefined,
       subject: `New inquiry: ${data.service || "General"} — ${data.name || "Unknown"}`,
       html: buildEmailHtml(data),
@@ -97,13 +135,15 @@ export async function POST(req: NextRequest) {
 
     /* Send to all recipients simultaneously */
     const results = await Promise.all(
-      recipients.map((to) => resend.emails.send({ ...emailPayload, to: [to] }))
+      recipients.map((to) => resend.emails.send({ ...emailPayload, to: [to] })),
     );
 
     /* Check if any send failed */
     const failed = results.filter((r) => r.error);
     if (failed.length > 0) {
-      failed.forEach(({ error }) => console.error("[contact] Resend error:", error));
+      failed.forEach(({ error }) =>
+        console.error("[contact] Resend error:", error),
+      );
 
       /* Attempt a connectivity check when status code is absent */
       if (failed.some((r) => r.error?.statusCode === null)) {
@@ -116,25 +156,31 @@ export async function POST(req: NextRequest) {
             networkErr.cause instanceof Error
               ? networkErr.cause
               : networkErr;
-          console.error("[contact] Network/TLS failure reaching Resend:", cause);
+          console.error(
+            "[contact] Network/TLS failure reaching Resend:",
+            cause,
+          );
         }
       }
 
       return NextResponse.json(
         { ok: false, message: "Failed to send email. Please try again." },
-        { status: 502, headers: corsHeaders }
+        { status: 502, headers: corsHeaders },
       );
     }
 
     return NextResponse.json(
       { ok: true, message: "Message received. We'll be in touch soon." },
-      { status: 200, headers: corsHeaders }
+      { status: 200, headers: corsHeaders },
     );
   } catch (err) {
     console.error("[contact] Unexpected error:", err);
     return NextResponse.json(
-      { ok: false, message: "An unexpected error occurred. Please try again later." },
-      { status: 500, headers: corsHeaders }
+      {
+        ok: false,
+        message: "An unexpected error occurred. Please try again later.",
+      },
+      { status: 500, headers: corsHeaders },
     );
   }
 }
